@@ -6,7 +6,7 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc -p tsconfig.json",
+  "build": "tsc -p tsconfig.json && tsc-alias -p tsconfig.json",
     "start": "node dist/server.js",
     "worker": "tsx watch src/modules/workflows/workflow.worker.ts",
     "social:worker": "tsx watch src/modules/social/social.worker.ts",
@@ -55,6 +55,7 @@
     "pino-pretty": "^11.3.0",
     "prisma": "^5.20.0",
     "supertest": "^7.2.2",
+    "tsc-alias": "^1.9.1",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.65.0",

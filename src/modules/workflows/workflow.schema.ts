@@ -4,6 +4,7 @@ const nodeSchema = z.object({
   id: z.string(),
   type: z.enum(["trigger", "condition", "action"]),
   data: z.record(z.any()),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
 });
 
 const edgeSchema = z.object({

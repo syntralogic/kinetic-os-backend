@@ -29,6 +29,8 @@ export interface WorkflowNode {
   id: string;
   type: TriggerNodeType | ConditionNodeType | ActionNodeType;
   data: WorkflowTriggerData | WorkflowConditionData | WorkflowActionData;
+  /** Canvas layout position, persisted so the builder restores the same graph layout on reload. Not read by the engine. */
+  position?: { x: number; y: number };
 }
 
 export interface WorkflowEdge {

@@ -29,6 +29,7 @@ import aiProvidersRoutes from "@/modules/ai-providers/ai-providers.routes";
 import socialAccountsRoutes from "@/modules/social-accounts/social-accounts.routes";
 import schedulingCrmRoutes from "@/modules/scheduling-crm/scheduling-crm.routes";
 import adminRoutes from "@/modules/admin/admin.routes";
+import searchRoutes from "@/modules/search/search.routes";
 
 export const app = express();
 
@@ -67,6 +68,7 @@ app.use("/leads", leadsRoutes);
 app.use("/webhooks", webhooksRoutes);
 app.use("/webhooks/lemonsqueezy", lemonSqueezyWebhookRoutes);
 app.use("/knowledge", knowledgeRoutes);
+app.use("/search", searchRoutes);
 app.use("/chat", chatRoutes);
 app.use("/workflows", workflowRoutes);
 app.use("/dashboard", dashboardRoutes);

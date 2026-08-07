@@ -124,11 +124,15 @@ export async function login(input: LoginInput) {
     throw new ForbiddenError("Your account is still awaiting approval. We'll email you once it's reviewed.");
   }
   if (user.account.status === "REJECTED") {
-    throw new ForbiddenError(
-      user.account.rejectionReason
-        ? `Your account application wasn't approved: ${user.account.rejectionReason}`
-        : "Your account application wasn't approved."
-    );
+    // Same fix as the register() and loginWithGoogle() paths — a rejected
+    // application shouldn't be a permanent dead end. There's no new form
+    // data to update here, so just send the existing details back into the
+    // PENDING review queue.
+    await prisma.account.update({
+      where: { id: user.account.id },
+      data: { status: "PENDING", rejectionReason: null, approvedById: null, approvedAt: null },
+    });
+    return { pending: true as const };
   }
   if (user.account.status === "SUSPENDED") {
     throw new ForbiddenError("Your account has been suspended. Contact support for help.");

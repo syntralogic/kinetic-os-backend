@@ -29,7 +29,7 @@ export interface WorkflowNode {
   id: string;
   type: TriggerNodeType | ConditionNodeType | ActionNodeType;
   data: WorkflowTriggerData | WorkflowConditionData | WorkflowActionData;
-  /** Canvas layout position, persisted so the builder restores the same graph layout on reload. Not read by the engine. */
+  /** Canvas layout position — a frontend/editor concern, ignored by the workflow engine. */
   position?: { x: number; y: number };
 }
 

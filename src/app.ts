@@ -68,7 +68,6 @@ app.use("/leads", leadsRoutes);
 app.use("/webhooks", webhooksRoutes);
 app.use("/webhooks/lemonsqueezy", lemonSqueezyWebhookRoutes);
 app.use("/knowledge", knowledgeRoutes);
-app.use("/search", searchRoutes);
 app.use("/chat", chatRoutes);
 app.use("/workflows", workflowRoutes);
 app.use("/dashboard", dashboardRoutes);
@@ -87,6 +86,7 @@ app.use("/ai-providers", aiProvidersRoutes);
 app.use("/social-accounts", socialAccountsRoutes);
 app.use("/scheduling-crm", schedulingCrmRoutes);
 app.use("/admin", adminRoutes);
+app.use("/search", searchRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

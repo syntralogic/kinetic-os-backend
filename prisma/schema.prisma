@@ -6,6 +6,10 @@ generator client {
 datasource db {
   provider   = "postgresql"
   url        = env("DATABASE_URL")
+  // Used by `prisma migrate` (needs a non-pooled/session connection). On
+  // Supabase this is the "Session pooler" string; locally it is the same as
+  // DATABASE_URL. See "Supabase database" in README.md.
+  directUrl  = env("DIRECT_URL")
   extensions = [vector]
 }
 

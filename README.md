@@ -82,6 +82,30 @@ These are unit/service tests with Prisma mocked (`vi.mock("@/lib/prisma", ...)`)
 
 Not yet covered: leads/channels/social/knowledge modules, and no end-to-end tests against a real database. Contributions welcome — follow the existing pattern (mock Prisma + any external API client, assert on what got called).
 
+## Supabase database
+
+The app uses plain PostgreSQL through Prisma, so Supabase works as the hosted database. Do this once:
+
+1. **Create the project** — [supabase.com](https://supabase.com) → New project. Pick a region close to where the API runs (e.g. the same region as your Render service) and set a **database password**. Save it — Supabase only shows it once.
+2. **Enable pgvector** — Dashboard → Database → Extensions → search `vector` → turn it on. (The first migration also runs `CREATE EXTENSION IF NOT EXISTS "vector"`, so this just makes sure it is allowed.)
+3. **Get the connection strings** — click **Connect** at the top of the project dashboard → **ORM** tab → **Prisma**. It shows two strings. Replace `[YOUR-PASSWORD]` in both with your database password:
+   - `DATABASE_URL` → the **Transaction pooler** string (host `…pooler.supabase.com`, port **6543**). Add `?pgbouncer=true&connection_limit=1` at the end.
+   - `DIRECT_URL` → the **Session pooler** string (same host, port **5432**). Prisma uses this one for migrations. Use the session pooler rather than the "Direct connection" string unless your host supports IPv6 (Render does not).
+4. **Put them in `.env`** (locally) and in your host's environment variables (Render → Environment):
+   ```
+   DATABASE_URL="postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=1"
+   DIRECT_URL="postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
+   ```
+   If the password contains special characters (`@ : / # ?`), URL-encode them (`@` → `%40`).
+5. **Create the tables** — run once from this repo:
+   ```
+   npx prisma migrate deploy
+   ```
+   This applies everything in `prisma/migrations`. On Render, `docker-compose.yml`'s api command already runs it on boot.
+6. **Check** — Supabase Dashboard → Table Editor should now list `Account`, `Workspace`, `User`, … Then start the API and sign up from the frontend.
+
+Never commit `.env` — it holds your database password.
+
 ## Deployment
 
 **Docker** (recommended): `docker compose up --build` starts Postgres (with pgvector), Redis, the API, and both BullMQ workers (workflow + social) in one command. Copy `.env.example` to `.env` and fill in real values first — `npm run generate:secrets` will generate fresh random values for every secret that ships with an insecure default.

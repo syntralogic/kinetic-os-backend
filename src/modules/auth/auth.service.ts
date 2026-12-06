@@ -5,6 +5,7 @@ import { signAccessToken, signRefreshToken, verifyRefreshToken } from "@/lib/jwt
 import { ConflictError, UnauthorizedError, ForbiddenError } from "@/lib/errors";
 import { sendMail, resetPasswordEmailTemplate } from "@/lib/mailer";
 import { env } from "@/config/env";
+import { slugify } from "@/lib/slugify";
 import { logger } from "@/lib/logger";
 import type { ChangePasswordInput, ForgotPasswordInput, LoginInput, RegisterInput, ResetPasswordInput } from "./auth.schema";
 import type { GoogleProfile } from "@/lib/google-oauth";
@@ -25,6 +26,58 @@ async function issueTokenPair(userId: string, workspaceId: string, role: string,
   });
 
   return { accessToken, refreshToken };
+}
+
+const DEFAULT_INTEGRATION_TYPES = [
+  "WHATSAPP", "TELEGRAM", "INSTAGRAM", "MESSENGER", "EMAIL", "CALENDLY", "GOOGLE_CALENDAR", "HUBSPOT", "GOOGLE_SHEETS",
+] as const;
+const DEFAULT_SOCIAL_PLATFORMS = ["INSTAGRAM", "FACEBOOK", "TIKTOK", "LINKEDIN"] as const;
+
+/**
+ * Same provisioning the super_admin approval step does (see
+ * admin.service.approveAccount): creates the Workspace, makes the user its
+ * OWNER and seeds the default integration rows. Used while manual approval is
+ * switched off, so new signups get a workspace immediately.
+ * To bring manual approval back, see the "APPROVAL FLOW" comments in register()
+ * and loginWithGoogle().
+ */
+async function createActiveAccountWithWorkspace(data: {
+  businessName: string;
+  ownerEmail: string;
+  niche?: string | null;
+  phone?: string | null;
+  user: { name: string; email: string; passwordHash?: string; googleId?: string; avatarUrl?: string | null };
+}) {
+  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const account = await tx.account.create({
+      data: {
+        businessName: data.businessName,
+        ownerEmail: data.ownerEmail,
+        niche: data.niche ?? undefined,
+        phone: data.phone ?? undefined,
+        status: "ACTIVE",
+        approvedAt: new Date(),
+        users: { create: data.user },
+      },
+      include: { users: true },
+    });
+    const user = account.users[0];
+
+    const workspace = await tx.workspace.create({
+      data: { accountId: account.id, name: data.businessName, slug: slugify(data.businessName), industry: data.niche ?? undefined },
+    });
+    const membership = await tx.membership.create({
+      data: { userId: user.id, workspaceId: workspace.id, role: "OWNER", status: "ACTIVE", joinedAt: new Date() },
+    });
+    await tx.integration.createMany({
+      data: DEFAULT_INTEGRATION_TYPES.map((type) => ({ workspaceId: workspace.id, type, status: "NOT_CONNECTED" as const })),
+    });
+    await tx.socialAccount.createMany({
+      data: DEFAULT_SOCIAL_PLATFORMS.map((platform) => ({ workspaceId: workspace.id, platform, status: "NOT_CONNECTED" as const })),
+    });
+
+    return { account, user, workspace, membership };
+  });
 }
 
 export async function register(input: RegisterInput) {
@@ -69,29 +122,48 @@ export async function register(input: RegisterInput) {
     };
   }
 
-  const passwordHash = await hashPassword(input.password);
+  // ── APPROVAL FLOW (switched off for now) ───────────────────────────────
+  // To bring manual approval back: delete the "open signup" block below and
+  // uncomment this one. Accounts then start PENDING until a super_admin
+  // approves them (admin.service.approveAccount creates the workspace).
+  //
+  // const passwordHash = await hashPassword(input.password);
+  // const account = await prisma.account.create({
+  //   data: {
+  //     businessName: input.businessName,
+  //     ownerEmail: input.email,
+  //     niche: input.niche,
+  //     phone: input.phone,
+  //     status: "PENDING",
+  //     users: {
+  //       create: { name: input.name, email: input.email, passwordHash },
+  //     },
+  //   },
+  // });
+  // return {
+  //   status: "pending" as const,
+  //   message: "Thanks! Your account is under review — we'll email you once it's approved.",
+  //   accountId: account.id,
+  // };
 
-  // No workspace, no membership, no tokens yet — those only come into
-  // existence once a super_admin approves this account. The client_admin
-  // exists as a user from the start so the approval step can find and
-  // attach them to their workspace's OWNER membership.
-  const account = await prisma.account.create({
-    data: {
-      businessName: input.businessName,
-      ownerEmail: input.email,
-      niche: input.niche,
-      phone: input.phone,
-      status: "PENDING",
-      users: {
-        create: { name: input.name, email: input.email, passwordHash },
-      },
-    },
+  // ── Open signup: ACTIVE immediately, workspace + OWNER membership created,
+  // and the person is logged in straight away. ──
+  const passwordHash = await hashPassword(input.password);
+  const { user, workspace, membership, account } = await createActiveAccountWithWorkspace({
+    businessName: input.businessName,
+    ownerEmail: input.email,
+    niche: input.niche,
+    phone: input.phone,
+    user: { name: input.name, email: input.email, passwordHash },
   });
+  const tokens = await issueTokenPair(user.id, workspace.id, membership.role);
 
   return {
-    status: "pending" as const,
-    message: "Thanks! Your account is under review — we'll email you once it's approved.",
+    status: "active" as const,
+    message: "Your account is ready.",
     accountId: account.id,
+    user: sanitizeUser(user),
+    ...tokens,
   };
 }
 
@@ -207,24 +279,33 @@ export async function loginWithGoogle(profile: GoogleProfile) {
     }
   }
 
-  // 3) Brand new person — same as email signup, this creates a PENDING
-  //    Account with no workspace yet. Google sign-in doesn't collect a
-  //    business name, so we use a placeholder the person can rename once
-  //    approved; the approval gate applies here exactly like it does for
-  //    email/password signups — there's no bypass via Google.
+  // 3) Brand new person. Manual approval is switched off, so they get an
+  //    ACTIVE account + workspace right away (same as email signup).
+  //    To bring approval back, delete the block below and uncomment the
+  //    PENDING version underneath it.
   if (!user) {
-    await prisma.account.create({
-      data: {
-        businessName: `${profile.name}'s Business`,
-        ownerEmail: profile.email,
-        status: "PENDING",
-        users: {
-          create: { name: profile.name, email: profile.email, googleId: profile.googleId, avatarUrl: profile.avatarUrl },
-        },
-      },
+    const created = await createActiveAccountWithWorkspace({
+      businessName: `${profile.name}'s Business`,
+      ownerEmail: profile.email,
+      user: { name: profile.name, email: profile.email, googleId: profile.googleId, avatarUrl: profile.avatarUrl },
     });
-    return { pending: true as const };
+    const tokens = await issueTokenPair(created.user.id, created.workspace.id, created.membership.role);
+    return { pending: false as const, user: sanitizeUser(created.user), ...tokens };
   }
+
+  // if (!user) {
+  //   await prisma.account.create({
+  //     data: {
+  //       businessName: `${profile.name}'s Business`,
+  //       ownerEmail: profile.email,
+  //       status: "PENDING",
+  //       users: {
+  //         create: { name: profile.name, email: profile.email, googleId: profile.googleId, avatarUrl: profile.avatarUrl },
+  //       },
+  //     },
+  //   });
+  //   return { pending: true as const };
+  // }
 
   if (user.isSuperAdmin) {
     const tokens = await issueTokenPair(user.id, "", "SUPER_ADMIN", true);

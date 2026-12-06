@@ -4,6 +4,8 @@ const { prismaMock } = vi.hoisted(() => {
   const mock: any = {
     user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), create: vi.fn(), update: vi.fn() },
     account: { create: vi.fn(), update: vi.fn() },
+    workspace: { create: vi.fn() },
+    socialAccount: { createMany: vi.fn() },
     membership: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), findMany: vi.fn() },
     integration: { createMany: vi.fn(), findMany: vi.fn() },
     refreshToken: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
@@ -23,9 +25,17 @@ beforeEach(() => {
 });
 
 describe("auth.service — register", () => {
-  it("creates a PENDING account + user and returns a pending status, never tokens or the password hash", async () => {
+  it("creates an ACTIVE account + workspace + OWNER membership and logs the new user in straight away", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null); // no existing account for this email
-    prismaMock.account.create.mockResolvedValue({ id: "acc1", businessName: "Acme", status: "PENDING" });
+    prismaMock.account.create.mockResolvedValue({
+      id: "acc1",
+      businessName: "Acme",
+      status: "ACTIVE",
+      users: [{ id: "u1", name: "Ali", email: "ali@example.com", passwordHash: "hash" }],
+    });
+    prismaMock.workspace.create.mockResolvedValue({ id: "ws1" });
+    prismaMock.membership.create.mockResolvedValue({ id: "m1", role: "OWNER" });
+    prismaMock.refreshToken.create.mockResolvedValue({});
 
     const result = await register({
       name: "Ali",
@@ -34,18 +44,23 @@ describe("auth.service — register", () => {
       businessName: "Acme",
     });
 
-    expect(result.status).toBe("pending");
+    expect(result.status).toBe("active");
     expect(result.accountId).toBe("acc1");
-    expect(result).not.toHaveProperty("accessToken"); // no workspace/tokens exist until a super_admin approves
+    expect(result).toHaveProperty("accessToken");
+    expect(result).toHaveProperty("refreshToken");
+    expect(result.user).not.toHaveProperty("passwordHash");
     expect(prismaMock.account.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           businessName: "Acme",
           ownerEmail: "ali@example.com",
-          status: "PENDING",
+          status: "ACTIVE",
           users: { create: expect.objectContaining({ name: "Ali", email: "ali@example.com" }) },
         }),
       })
+    );
+    expect(prismaMock.membership.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ userId: "u1", workspaceId: "ws1", role: "OWNER", status: "ACTIVE" }) })
     );
   });
 

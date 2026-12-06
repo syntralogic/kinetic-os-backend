@@ -39,9 +39,11 @@ COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=prod-deps /app/prisma ./prisma
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+COPY scripts/start.sh ./start.sh
 
 # Non-root user — don't run the app as root in production.
 RUN useradd --create-home --shell /bin/bash orbit && \
+    chmod +x /app/start.sh && \
     mkdir -p /app/storage/media && chown -R orbit:orbit /app
 USER orbit
 
@@ -59,4 +61,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
 # changes — acceptable for this project's current early stage (no real
 # production data yet), but switch to generated migrations + migrate
 # deploy once that's no longer true.
-CMD ["sh", "-c", "npx prisma db push --accept-data-loss --skip-generate && node dist/all-in-one.js"]
+# See start.sh: derives a session-mode URL for the push (Supabase pooler),
+# times out instead of hanging, and always starts the app.
+CMD ["sh", "/app/start.sh"]

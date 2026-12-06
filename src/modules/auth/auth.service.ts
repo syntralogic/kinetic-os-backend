@@ -34,6 +34,56 @@ const DEFAULT_INTEGRATION_TYPES = [
 const DEFAULT_SOCIAL_PLATFORMS = ["INSTAGRAM", "FACEBOOK", "TIKTOK", "LINKEDIN"] as const;
 
 /**
+ * Manual super_admin approval is OFF. While it is off, anyone whose account is
+ * still PENDING (signed up before approval was switched off) or REJECTED is
+ * activated the next time they log in, instead of being stuck on "awaiting
+ * approval". To bring approval back: set this to true (and see the
+ * "APPROVAL FLOW" comments in register() and loginWithGoogle()).
+ */
+const APPROVAL_REQUIRED = false;
+
+async function provisionWorkspace(
+  tx: Prisma.TransactionClient,
+  data: { accountId: string; userId: string; name: string; niche?: string | null }
+) {
+  const workspace = await tx.workspace.create({
+    data: { accountId: data.accountId, name: data.name, slug: slugify(data.name), industry: data.niche ?? undefined },
+  });
+  const membership = await tx.membership.create({
+    data: { userId: data.userId, workspaceId: workspace.id, role: "OWNER", status: "ACTIVE", joinedAt: new Date() },
+  });
+  await tx.integration.createMany({
+    data: DEFAULT_INTEGRATION_TYPES.map((type) => ({ workspaceId: workspace.id, type, status: "NOT_CONNECTED" as const })),
+  });
+  await tx.socialAccount.createMany({
+    data: DEFAULT_SOCIAL_PLATFORMS.map((platform) => ({ workspaceId: workspace.id, platform, status: "NOT_CONNECTED" as const })),
+  });
+  return { workspace, membership };
+}
+
+/** Activates a PENDING/REJECTED account and makes sure the user has a workspace. */
+async function activatePendingAccount(
+  userId: string,
+  account: { id: string; businessName: string; niche?: string | null },
+  existingMembership?: { workspaceId: string; role: string }
+) {
+  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    await tx.account.update({
+      where: { id: account.id },
+      data: { status: "ACTIVE", rejectionReason: null, approvedAt: new Date() },
+    });
+    if (existingMembership) return { workspaceId: existingMembership.workspaceId, role: existingMembership.role };
+    const { workspace, membership } = await provisionWorkspace(tx, {
+      accountId: account.id,
+      userId,
+      name: account.businessName,
+      niche: account.niche,
+    });
+    return { workspaceId: workspace.id, role: membership.role as string };
+  });
+}
+
+/**
  * Same provisioning the super_admin approval step does (see
  * admin.service.approveAccount): creates the Workspace, makes the user its
  * OWNER and seeds the default integration rows. Used while manual approval is
@@ -63,17 +113,11 @@ async function createActiveAccountWithWorkspace(data: {
     });
     const user = account.users[0];
 
-    const workspace = await tx.workspace.create({
-      data: { accountId: account.id, name: data.businessName, slug: slugify(data.businessName), industry: data.niche ?? undefined },
-    });
-    const membership = await tx.membership.create({
-      data: { userId: user.id, workspaceId: workspace.id, role: "OWNER", status: "ACTIVE", joinedAt: new Date() },
-    });
-    await tx.integration.createMany({
-      data: DEFAULT_INTEGRATION_TYPES.map((type) => ({ workspaceId: workspace.id, type, status: "NOT_CONNECTED" as const })),
-    });
-    await tx.socialAccount.createMany({
-      data: DEFAULT_SOCIAL_PLATFORMS.map((platform) => ({ workspaceId: workspace.id, platform, status: "NOT_CONNECTED" as const })),
+    const { workspace, membership } = await provisionWorkspace(tx, {
+      accountId: account.id,
+      userId: user.id,
+      name: data.businessName,
+      niche: data.niche,
     });
 
     return { account, user, workspace, membership };
@@ -189,6 +233,13 @@ export async function login(input: LoginInput) {
   // someone who doesn't already have the right password.
   if (user.isSuperAdmin) {
     const tokens = await issueTokenPair(user.id, "", "SUPER_ADMIN", true);
+    return { user: sanitizeUser(user), ...tokens };
+  }
+
+  // Approval is off: activate old PENDING/REJECTED accounts and let them in.
+  if (!APPROVAL_REQUIRED && user.account && (user.account.status === "PENDING" || user.account.status === "REJECTED")) {
+    const active = await activatePendingAccount(user.id, user.account, user.memberships[0]);
+    const tokens = await issueTokenPair(user.id, active.workspaceId, active.role);
     return { user: sanitizeUser(user), ...tokens };
   }
 
@@ -309,6 +360,13 @@ export async function loginWithGoogle(profile: GoogleProfile) {
 
   if (user.isSuperAdmin) {
     const tokens = await issueTokenPair(user.id, "", "SUPER_ADMIN", true);
+    return { pending: false as const, user: sanitizeUser(user), ...tokens };
+  }
+
+  // Approval is off: activate old PENDING/REJECTED accounts and let them in.
+  if (!APPROVAL_REQUIRED && user.account && (user.account.status === "PENDING" || user.account.status === "REJECTED")) {
+    const active = await activatePendingAccount(user.id, user.account, user.memberships[0]);
+    const tokens = await issueTokenPair(user.id, active.workspaceId, active.role);
     return { pending: false as const, user: sanitizeUser(user), ...tokens };
   }
 

@@ -160,41 +160,67 @@ describe("auth.service — login", () => {
     await expect(login({ email: "ali@example.com", password: "anything" })).rejects.toThrow(/Google sign-in/);
   });
 
-  it("blocks login for an account still awaiting approval", async () => {
+  it("activates a legacy PENDING account on login (approval is off) and creates its workspace", async () => {
     const passwordHash = await hashPassword("supersecret1");
     prismaMock.user.findUnique.mockResolvedValue({
       id: "u1",
       email: "ali@example.com",
       passwordHash,
       isSuperAdmin: false,
-      account: { status: "PENDING" },
+      account: { id: "acc1", status: "PENDING", businessName: "Acme", niche: null },
+      memberships: [],
+    });
+    prismaMock.account.update.mockResolvedValue({});
+    prismaMock.workspace.create.mockResolvedValue({ id: "ws1" });
+    prismaMock.membership.create.mockResolvedValue({ id: "m1", role: "OWNER" });
+    prismaMock.refreshToken.create.mockResolvedValue({});
+
+    const result: any = await login({ email: "ali@example.com", password: "supersecret1" });
+
+    expect(result).toHaveProperty("accessToken");
+    expect(result.pending).toBeUndefined();
+    expect(prismaMock.account.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "acc1" }, data: expect.objectContaining({ status: "ACTIVE", rejectionReason: null }) })
+    );
+    expect(prismaMock.membership.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ userId: "u1", workspaceId: "ws1", role: "OWNER" }) })
+    );
+  });
+
+  it("activates a legacy REJECTED account on login and reuses its existing workspace", async () => {
+    const passwordHash = await hashPassword("supersecret1");
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: "u1",
+      email: "ali@example.com",
+      passwordHash,
+      isSuperAdmin: false,
+      account: { id: "acc1", status: "REJECTED", businessName: "Acme", rejectionReason: "Not a real business" },
+      memberships: [{ id: "m1", workspaceId: "ws1", role: "OWNER" }],
+    });
+    prismaMock.account.update.mockResolvedValue({});
+    prismaMock.refreshToken.create.mockResolvedValue({});
+
+    const result: any = await login({ email: "ali@example.com", password: "supersecret1" });
+
+    expect(result).toHaveProperty("accessToken");
+    expect(prismaMock.workspace.create).not.toHaveBeenCalled();
+    expect(prismaMock.account.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "acc1" }, data: expect.objectContaining({ status: "ACTIVE" }) })
+    );
+  });
+
+  it("still blocks login for a SUSPENDED account", async () => {
+    const passwordHash = await hashPassword("supersecret1");
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: "u1",
+      email: "ali@example.com",
+      passwordHash,
+      isSuperAdmin: false,
+      account: { id: "acc1", status: "SUSPENDED" },
       memberships: [],
     });
 
     await expect(login({ email: "ali@example.com", password: "supersecret1" })).rejects.toBeInstanceOf(ForbiddenError);
-  });
-
-  it("re-appeals a REJECTED account on login instead of permanently blocking it", async () => {
-    const passwordHash = await hashPassword("supersecret1");
-    prismaMock.user.findUnique.mockResolvedValue({
-      id: "u1",
-      email: "ali@example.com",
-      passwordHash,
-      isSuperAdmin: false,
-      account: { id: "acc1", status: "REJECTED", rejectionReason: "Not a real business" },
-      memberships: [],
-    });
-    prismaMock.account.update.mockResolvedValue({});
-
-    const result = await login({ email: "ali@example.com", password: "supersecret1" });
-
-    expect(result).toEqual({ pending: true });
-    expect(prismaMock.account.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "acc1" },
-        data: expect.objectContaining({ status: "PENDING", rejectionReason: null, approvedById: null, approvedAt: null }),
-      })
-    );
   });
 });
 
